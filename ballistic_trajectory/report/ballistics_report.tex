@@ -1,0 +1,477 @@
+% Ballistic Trajectory with Air Resistance: solutions and results.
+% Every number comes from ../results/values.tex, which run_all.py generates.
+% Build: python run_all.py, then latexmk -pdf ballistics_report.tex (in this folder).
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{RGB}{0,62,98}
+\titleformat{\section}{\large\bfseries\color{accent}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{accent}}{\thesubsection}{0.6em}{}
+\setlist{itemsep=1pt, topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\captionsetup{font=small, labelfont=bf}
+\graphicspath{{../figures/}}
+
+\input{../results/values.tex}
+
+\newcommand{\vect}[1]{\mathbf{#1}}
+
+\title{\color{accent}\textbf{Ballistic Trajectory with Air Resistance}\\[2pt]
+\large Solutions and results of a Python project in exterior ballistics}
+\author{Mukhtar Omer}
+\date{Summer 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+A point-mass trajectory simulator was built in five stages: flight in a vacuum, drag with a
+constant drag coefficient, Mach-dependent drag (G7 drag function), the International
+Standard Atmosphere (ISA), and extensions (wind, Earth's rotation, range extension, fire
+control). Every stage is verified against an exact solution or a physical limit. A
+hand-written fourth-order Runge--Kutta solver reproduces the exact vacuum range to
+$\SoneErrRK$\,m and converges with order \StwoOrder. A drop from rest reaches the exact
+terminal velocity of \StwoVt\,m/s. For a 155\,mm-class shell fired at \SthreeVzero\,m/s,
+assuming a constant drag coefficient gives errors of up to \SthreeErrSub\,\% in range.
+Thin air at high altitude changes the picture completely: a shot at \SfourVdemo\,m/s and
+\SfourThetaDemo$^\circ$ flies \SfourRdemoIsa\,km in the ISA against \SfourRdemoConst\,km
+in constant sea-level air, and the best elevation rises well above $45^\circ$.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Model and numerical method}
+%======================================================================
+
+\subsection{Equations of motion}
+The projectile is a point mass with position $\vect r=(x,y,z)$ and ground-relative
+velocity $\vect V=(u,v,w)$. Here $x$ is downrange, $y$ is up and $z$ is cross-range,
+positive to the right. Newton's second law gives
+\begin{equation}
+  m\,\dot{\vect V} = m\vect g
+  \;-\; \tfrac12\rho(y)\,C_D(M)\,A\,|\vect V_r|\,\vect V_r
+  \;+\; T(t)\,\frac{\vect V_r}{|\vect V_r|}
+  \;-\; 2m\,\boldsymbol\Omega\times\vect V,
+  \qquad \dot m = -\dot m_p(t),
+  \label{eq:eom}
+\end{equation}
+where $\vect V_r=\vect V-\vect W$ is the velocity relative to the air (wind $\vect W$),
+$A=\pi d^2/4$ the reference area, $M=|\vect V_r|/a(y)$ the Mach number, $T$ an optional
+thrust and $\boldsymbol\Omega$ Earth's rotation vector. Each stage switches on more of
+these terms. The state vector is $\vect s=[x,y,z,u,v,w,m]$.
+
+Dividing the drag term by $m$ shows that the drag deceleration depends only on the
+\emph{ballistic coefficient} $\beta=m/(C_DA)$:
+\begin{equation}
+  \vect a_D = -\frac{\rho\,|\vect V_r|}{2\beta}\,\vect V_r .
+\end{equation}
+
+\subsection{Solvers}
+\begin{itemize}
+  \item \textbf{Own RK4} (\texttt{ballistics/integrate.py}): the classical fourth-order
+        Runge--Kutta method with a fixed step $h$. Ground impact is found between the last
+        two steps with \emph{cubic Hermite interpolation}. Hermite interpolation uses the
+        state and its derivative at both ends of the step, so it is fourth-order accurate
+        and does not spoil the accuracy of RK4. Linear interpolation would be only second order.
+  \item \textbf{SciPy} \texttt{solve\_ivp} with the eighth-order Dormand--Prince method
+        (DOP853), tolerances $10^{-10}$, and an \emph{event function} $y=0$ that stops the
+        integration exactly at impact. This solver is used for all production runs.
+  \item Optimum elevations are found with \texttt{minimize\_scalar} (bounded), and
+        fire-control angles with Brent's root finder.
+\end{itemize}
+
+%======================================================================
+\section{Stage 1: Flight in a vacuum}
+%======================================================================
+Without drag, \eqref{eq:eom} reduces to $\dot u=0$, $\dot v=-g$, with the exact solution
+\[
+  R=\frac{v_0^2\sin2\theta}{g},\qquad
+  T_f=\frac{2v_0\sin\theta}{g},\qquad
+  H=\frac{(v_0\sin\theta)^2}{2g}.
+\]
+
+\textbf{Results} for $v_0=\SoneVzero$\,m/s and $\theta=\SoneTheta^\circ$:
+$R=\SoneRexact$\,m, $T_f=\SoneTexact$\,s, $H=\SoneHexact$\,m.
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Solver & Range error [m] \\
+\midrule
+Own RK4, $h=\SoneH$\,s, Hermite impact & $\SoneErrRK$ \\
+SciPy DOP853 with event & $\SoneErrScipy$ \\
+Sweep $5^\circ$--$85^\circ$, largest error & $\SoneErrSweep$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The numerical range peaks at $\theta=\SoneBest^\circ$, as theory predicts
+(Fig.~\ref{fig:s1}).
+
+\textbf{Why the RK4 error is at round-off level:} in a vacuum, $y(t)$ is a quadratic
+polynomial in time, and RK4 integrates polynomials up to degree four exactly. The vacuum
+case therefore cannot show the order of the method. The convergence test is moved to
+Stage~2, where drag makes the solution non-polynomial.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s1_vacuum_trajectories}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s1_range_vs_angle}\end{subfigure}
+  \caption{Stage 1. Left: vacuum trajectories for five elevations. Right: range versus
+  elevation, simulation and exact solution. The maximum is at $45^\circ$.}
+  \label{fig:s1}
+\end{figure}
+
+%======================================================================
+\section{Stage 2: Constant drag coefficient}
+%======================================================================
+The test projectile is a steel sphere, $d=50$\,mm, $m=\StwoMass$\,kg, $C_D=0.47$, in
+sea-level air ($\rho=1.225$\,kg/m$^3$).
+
+\subsection{Drag versus vacuum}
+At $v_0=\StwoVzero$\,m/s and $45^\circ$, drag cuts the range from \StwoRvac\,m to
+\StwoRdrag\,m, which is \StwoRratio\,\% of the vacuum value. The apex falls from \StwoHvac\,m to
+\StwoHdrag\,m, and the sphere lands at \StwoVimpact\,m/s instead of \StwoVzero\,m/s. The
+trajectory is no longer symmetric: the descent is steeper than the climb
+(Fig.~\ref{fig:s2a}).
+
+\subsection{Optimum elevation}
+With drag, the best elevation is \emph{below} $45^\circ$: \StwoThetaOpt$^\circ$ at
+\StwoVzero\,m/s, giving \StwoRopt\,m. A flatter shot spends less time in the air, so drag
+acts for a shorter time. The faster the launch, the stronger the drag and the lower the
+optimum (Fig.~\ref{fig:s2a}, right).
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s2_drag_vs_vacuum}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s2_optimal_angle}\end{subfigure}
+  \caption{Stage 2. Left: the same launch with and without drag. Right: elevation for
+  maximum range versus muzzle velocity.}
+  \label{fig:s2a}
+\end{figure}
+
+\subsection{Check: terminal velocity}
+For a vertical fall from rest, the equation of motion $\dot v=g-kv^2$ with
+$k=\rho C_DA/(2m)$ has the exact solution
+\[
+  v(t)=v_t\tanh\!\left(\frac{gt}{v_t}\right),\qquad v_t=\sqrt{\frac{2mg}{\rho C_DA}}=\StwoVt\text{ m/s}.
+\]
+The simulated fall speed matches the exact curve to $\StwoVtErr$\,m/s over the whole
+fall (Fig.~\ref{fig:s2b}, left).
+
+\subsection{Check: ballistic coefficient}
+A second projectile with twice the mass and twice the area has the same
+$\beta=\StwoBeta$\,kg/m$^2$. The two trajectories differ by at most $\StwoBetaDiff$\,m,
+which is round-off. Only $\beta$ matters, not mass and size separately.
+
+\subsection{Check: RK4 convergence}
+The state at $t=5$\,s was computed with the own RK4 for six step sizes and compared with
+a DOP853 reference at tolerance $10^{-13}$. Halving $h$ divides the error by about 16,
+giving an observed order of \StwoOrder\ (table and Fig.~\ref{fig:s2b}). The range error,
+found with Hermite interpolation at impact, follows the same slope.
+
+\begin{center}
+\begin{tabular}{ccc}
+\toprule
+$h$ [s] & Position error at $t=5$\,s [m] & Observed order \\
+\midrule
+\StwoConvTable
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s2_terminal_velocity}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s2_rk4_convergence}\end{subfigure}
+  \caption{Stage 2 checks. Left: fall from rest against the exact $\tanh$ solution.
+  Right: RK4 error versus step size, slope 4.}
+  \label{fig:s2b}
+\end{figure}
+
+%======================================================================
+\section{Stage 3: Drag that depends on Mach number}
+%======================================================================
+The projectile is now a generic 155\,mm-class shell, $m=43$\,kg, $d=0.155$\,m, fired at
+$v_0=\SthreeVzero$\,m/s (Mach \SthreeMzero) and $45^\circ$. The air is still sea-level
+air everywhere, so the only new effect is $C_D(M)$.
+
+\textbf{Drag model.} The G7 standard drag function is used: the drag curve of a
+standard long boat-tailed projectile, tabulated against Mach number and interpolated
+linearly. A real projectile is described by a form factor $i=C_{D,\text{real}}/C_{D,G7}$.
+Here $i=1$ is \emph{assumed}, because no measured data for a real shell are used. The curve
+(Fig.~\ref{fig:s3a}) is flat at about 0.12 in subsonic flow. It triples through the
+transonic region, peaks at about 0.40 just above $M=1$, and then falls slowly. The
+transonic rise comes from shock waves forming on the body (wave drag).
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s3_cd_g7}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s3_mach_along_flight}\end{subfigure}
+  \caption{Stage 3. Left: the G7 drag function. Right: Mach number along the flight. The
+  red dot marks where the shell becomes subsonic.}
+  \label{fig:s3a}
+\end{figure}
+
+\textbf{Mach number along the flight.} The shell decelerates quickly while supersonic and
+becomes subsonic after \SthreeTcross\,s, \SthreeXcross\,km downrange. Speed is lowest near
+the apex (Mach \SthreeMmin). On the way down, gravity accelerates it again, to Mach
+\SthreeMimpact\ at impact. Range is \SthreeRgseven\,km, apex \SthreeHgseven\,km and flight
+time \SthreeTgseven\,s. In a vacuum the same shot would reach \SthreeRvac\,km.
+
+\textbf{How wrong is a constant $C_D$?}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Drag model & Range [km] & Error vs.\ G7 \\
+\midrule
+G7, Mach dependent & \SthreeRgseven & -- \\
+Constant $C_D=\SthreeCdMuzzle$ (value at the muzzle) & \SthreeRcdMuzzle & \SthreeErrMuzzle\,\% \\
+Constant $C_D=\SthreeCdSub$ (subsonic value) & \SthreeRcdSub & \SthreeErrSub\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+The subsonic value gives a range error of \SthreeErrSub\,\%: it misses the whole
+supersonic and transonic part of the flight, where drag is two to three times higher.
+The muzzle value happens to give almost the right range, but for the wrong reason. It
+underestimates drag while the shell is supersonic and transonic, and overestimates it
+over the long subsonic part, and the two errors largely cancel. The trajectory shape is still wrong (higher apex, steeper
+descent, Fig.~\ref{fig:s3b}). A constant $C_D$ chosen to fit one shot will therefore fail
+for other velocities or elevations.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\textwidth]{s3_trajectories}
+  \caption{Stage 3. Trajectories with Mach-dependent drag and with two constant drag
+  coefficients. The red dot marks the passage from supersonic to subsonic.}
+  \label{fig:s3b}
+\end{figure}
+
+%======================================================================
+\section{Stage 4: Real atmosphere and high-altitude shots}
+%======================================================================
+\subsection{The International Standard Atmosphere}
+The ISA is built from layers with a linear temperature profile $T=T_b+L(h-h_b)$:
+$L=-6.5$\,K/km up to 11\,km, isothermal to 20\,km, then $+1$, $+2.8$, $0$, $-2.8$ and
+$-2.0$\,K/km up to 84.852\,km. It is taken as isothermal above that. Pressure follows from
+hydrostatic balance $dp/dh=-\rho g$ with the ideal gas law $\rho=p/(RT)$:
+\[
+  p=p_b\left(\frac{T}{T_b}\right)^{-g/(LR)}\;(L\neq0),\qquad
+  p=p_b\,e^{-g(h-h_b)/(RT_b)}\;(L=0),\qquad
+  a=\sqrt{\gamma RT}.
+\]
+The implementation reproduces the standard tables: $T=216.65$\,K and $p=22\,632$\,Pa at
+11\,km, $p=5\,475$\,Pa at 20\,km, and $p=868.0$\,Pa at 32\,km (automated tests). Density
+falls by a factor of about 70 between the ground and 30\,km (Fig.~\ref{fig:s4a}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{s4_isa_profile}
+  \caption{The ISA: temperature, density (log scale) and speed of sound versus height.}
+  \label{fig:s4a}
+\end{figure}
+
+\subsection{Experiment: higher and higher muzzle velocity}
+For each muzzle velocity, the elevation giving maximum range was found in constant
+sea-level air and in the ISA:
+
+\begin{center}
+\begin{tabular}{cccccc}
+\toprule
+ & \multicolumn{2}{c}{Constant sea-level air} & \multicolumn{3}{c}{ISA} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+$v_0$ [m/s] & $\theta_\text{opt}$ [$^\circ$] & $R_\text{max}$ [km] &
+$\theta_\text{opt}$ [$^\circ$] & $R_\text{max}$ [km] & Apex [km] \\
+\midrule
+\SfourTable
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s4_max_range_vs_v0}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s4_optimal_angle}\end{subfigure}
+  \caption{Stage 4. Left: maximum range versus muzzle velocity. Right: elevation for
+  maximum range. In thin air the optimum rises above $45^\circ$.}
+  \label{fig:s4b}
+\end{figure}
+
+\textbf{What happens.} In constant air, a faster shell meets ever more drag: range grows
+slowly, and the best elevation \emph{falls} to keep the flight short. In the ISA the
+trend reverses. A steep shot climbs quickly into thin air, where drag is small and the
+shell flies almost as in a vacuum. The best elevation \emph{rises} to about
+\SfourThetaTop$^\circ$, and at 1700\,m/s the range is \SfourRatioTop\ times the
+constant-air value (\SfourRtopIsa\,km). Near the optimum the range is very insensitive to
+elevation. At 1100\,m/s it changes by only about 1\,\% over $6^\circ$ around the optimum, so
+the optimum can move quickly with $v_0$ while the range itself changes smoothly. This is
+the physical reason why very long-range guns are fired at elevations well above
+$45^\circ$. It is also why projects such as HARP reached high altitudes: once above most
+of the atmosphere, the projectile hardly slows down.
+
+For the shot at \SfourVdemo\,m/s and \SfourThetaDemo$^\circ$ (Fig.~\ref{fig:s4c}), the
+ISA gives \SfourRdemoIsa\,km against \SfourRdemoConst\,km in constant air, with an apex of
+\SfourApexIsa\,km and a flight time of \SfourTdemo\,s. The drag deceleration falls from
+\SfourDragMax\,$g$ at the muzzle to \SfourDragMin\,$g$ near the apex, where the density is
+only \SfourRhoApex\,kg/m$^3$.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s4_high_altitude_shot}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s4_drag_along_flight}\end{subfigure}
+  \caption{Stage 4. Left: one high-velocity shot in both atmospheres. Right: drag
+  deceleration along the ISA shot, relative to $g$ (log scale).}
+  \label{fig:s4c}
+\end{figure}
+
+%======================================================================
+\section{Stage 5: Extensions}
+%======================================================================
+All cases use the 155\,mm shell at 800\,m/s and $45^\circ$ in the ISA. The baseline
+range is \SfiveRbase\,km.
+
+\subsection{Wind}
+The drag acts on the velocity relative to the air, $\vect V-\vect W$. A 10\,m/s wind
+over the whole trajectory gives:
+\begin{itemize}
+  \item head wind: \SfiveHead\,m in range; tail wind: \SfiveTail\,m
+  \item cross wind from the left: \SfiveCross\,m drift to the right
+\end{itemize}
+In a vacuum there would be no drift at all, because nothing couples the shell to the
+air: the drift comes entirely from drag. The classical \emph{lag rule}
+$z\approx W\,(T_f-R/v_0)$, derived for flat fire, links the drift to the time the shell
+loses compared with drag-free flight. With $T_f=\SfiveTbase$\,s it predicts \SfiveLag\,m:
+the right order of magnitude, but about 30\,\% more than the simulated \SfiveCross\,m.
+The rule's assumptions do not hold for a high, curved trajectory through air whose density
+changes along the path. This is a good example of why the full simulation is needed. At these ranges, a correctly measured wind profile
+matters as much as the drag model.
+
+\subsection{Earth's rotation (Coriolis)}
+At Raufoss ($\SfiveLat^\circ$\,N), Earth's rotation vector in the firing frame (azimuth
+$A$ from north) is $\boldsymbol\Omega=\Omega(\cos\varphi\cos A,\;\sin\varphi,\;
+-\cos\varphi\sin A)$, and the Coriolis acceleration is $-2\boldsymbol\Omega\times\vect V$.
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Firing direction & Change in range [m] & Drift to the right [m] \\
+\midrule
+North & \SfiveCorNorthRange & \SfiveCorNorthDrift \\
+East  & \SfiveCorEastRange  & \SfiveCorEastDrift \\
+South & \SfiveCorSouthRange & \SfiveCorSouthDrift \\
+West  & \SfiveCorWestRange  & \SfiveCorWestDrift \\
+\bottomrule
+\end{tabular}
+\end{center}
+In the northern hemisphere the shell always drifts to the right, by 70--100\,m here. It
+flies about 23\,m farther when fired east and shorter when fired west (the
+E\"otv\"os effect). Small at 20\,km, but not negligible for a target that must be hit
+directly.
+
+\subsection{Range extension}
+Two ways to fly farther with the same gun were modelled:
+\begin{itemize}
+  \item \textbf{Rocket assist:} a motor burns 4\,kg of propellant between $t=3$ and 7\,s,
+        with specific impulse 2000\,N\,s/kg (thrust \SfiveRapThrust\,N along the
+        velocity, mass decreasing). Range \SfiveRap\,km, \SfiveGainRap\,\% more than the baseline.
+  \item \textbf{Base bleed} (crude model): $C_D$ reduced by 20\,\% during the first 30\,s.
+        A real base-bleed unit fills the low-pressure wake behind the shell and reduces base
+        drag only. Range \SfiveBb\,km, \SfiveGainBb\,\% more.
+\end{itemize}
+Both values are illustrative: the motor and bleed parameters are assumptions, not data
+for a real product.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s5_range_extension}\end{subfigure}
+  \begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{s5_fire_control}\end{subfigure}
+  \caption{Stage 5. Left: range extension. Right: the two elevations that hit a target
+  at \SfiveTarget\,km.}
+  \label{fig:s5}
+\end{figure}
+
+\subsection{Fire control: hitting a target}
+The maximum range at 800\,m/s is \SfiveRmax\,km at \SfiveThetaMax$^\circ$. For a target
+at \SfiveTarget\,km, Brent's method on $R(\theta)-R_\text{target}=0$ finds two
+solutions: a low angle of \SfiveThetaLow$^\circ$ (flight time \SfiveTlow\,s) and a high
+angle of \SfiveThetaHigh$^\circ$ (\SfiveThigh\,s). The low angle is faster and less
+affected by wind. The high angle comes down more steeply, which helps to reach targets
+behind cover.
+
+%======================================================================
+\section{Limitations}
+%======================================================================
+\begin{itemize}
+  \item \textbf{Point mass:} no pitch or yaw, no spin. Spin drift (the gyroscopic drift of
+        a spinning shell), yaw of repose and the Magnus force need a modified point-mass
+        or 6-DOF model.
+  \item \textbf{Drag data:} the G7 curve with form factor $i=1$ stands in for a real shell.
+        Real projectiles need a measured or computed $C_D(M)$, for example from CFD or
+        Doppler radar.
+  \item \textbf{Flat, non-rotating Earth with constant $g$} (except for the Coriolis
+        stage). At 100\,km range the Earth's surface curves away by about 0.8\,km,
+        so the longest shots in Stage~4 should be treated as trends.
+  \item \textbf{Standard atmosphere and constant wind}, instead of measured profiles.
+  \item The rocket-assist and base-bleed models are illustrative only.
+\end{itemize}
+
+%======================================================================
+\section{Conclusions}
+%======================================================================
+\begin{enumerate}
+  \item The simulator reproduces every exact result available: the vacuum parabola (to
+        round-off), the terminal velocity, the similarity law for the ballistic coefficient,
+        and fourth-order convergence of the own RK4 solver.
+  \item Drag changes everything: a 50\,mm steel sphere at \StwoVzero\,m/s reaches only
+        \StwoRratio\,\% of its vacuum range, and its best elevation drops to \StwoThetaOpt$^\circ$.
+  \item For a supersonic shell, $C_D$ must depend on Mach number. A constant subsonic
+        value gives a range error of \SthreeErrSub\,\%.
+  \item The atmosphere's density gradient is decisive for long range. Steep shots into
+        thin air fly much farther, and the best elevation rises to about
+        \SfourThetaTop$^\circ$.
+  \item Wind, Earth's rotation and range-extension methods are each worth tens to
+        thousands of metres at 20\,km and are easy to add to the same model.
+\end{enumerate}
+
+%======================================================================
+\section*{Reproducing the results}
+%======================================================================
+\begin{verbatim}
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python run_all.py          # all stages, figures, results (about 10 s)
+.venv/bin/python -m pytest           # the verification checks
+cd report && latexmk -pdf ballistics_report.tex
+\end{verbatim}
+Code: \texttt{ballistics/} (model, atmosphere, drag, RK4), \texttt{stages/} (one
+script per stage), \texttt{tests/} (checks), \texttt{figures/} and \texttt{results/}
+(generated).
+
+\section*{References}
+\begin{itemize}
+  \item R.~L.~McCoy, \emph{Modern Exterior Ballistics}, Schiffer, 1999: point-mass
+        trajectories and standard drag functions.
+  \item \emph{U.S. Standard Atmosphere, 1976}, NOAA/NASA/USAF: the atmosphere layers
+        and constants.
+  \item E.~Hairer, S.~P.~N\o rsett, G.~Wanner, \emph{Solving Ordinary Differential
+        Equations I}, Springer: Runge--Kutta and Dormand--Prince methods.
+\end{itemize}
+
+\end{document}
